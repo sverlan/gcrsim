@@ -17,6 +17,8 @@ All notable changes of each released version are listed here, newest first. The 
   at step 0 with "limit max-history=-5 reached".
 * A `--fail-on-mark`, `--stop-on-mark-label` or `--trace-mark-label` label that no marks table declares is refused (status 2, the
   labels are listed), instead of silently matching nothing while the run looked green.
+* `gcrsim-convert -o` to a path it cannot write answers with status 2 and a message, and a closed pipe on its standard output leaves
+  no traceback.
 
 ## [0.3.1]
 

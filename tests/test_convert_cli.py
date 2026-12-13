@@ -120,3 +120,25 @@ def test_converter_warns_about_regex_rules_that_can_overlap():
     from gcrsim.convert import convert_model
     _, warnings = convert_model("Axioms\n[aaa]\nRules\n(a+)->X\n")
     assert any("several lengths" in w for w in warnings)
+
+
+# -- the output of the converter --------------------------------------------------------
+
+
+def test_convert_reports_an_output_it_cannot_write(tmp_path):
+    (tmp_path / "m.txt").write_bytes(b"Axioms\n[a]\nRules\na->b\n")
+    r = subprocess.run([*CONVERT, "m.txt", "-o", "missing/dir/new.txt"], cwd=str(tmp_path), env=CLI_ENV,
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stderr
+    assert "gcrsim-convert: cannot write missing/dir/new.txt" in r.stderr
+    assert "Traceback" not in r.stderr and not (tmp_path / "missing").exists()
+
+
+def test_a_reader_that_closes_the_pipe_leaves_no_traceback(tmp_path):
+    """``gcrsim-convert m.txt | head`` closes the pipe first: status 1 and silence, as gcrsim itself does."""
+    (tmp_path / "m.txt").write_bytes(b"Axioms\n[a]\nRules\n" + b"a->b\n" * 4000)
+    proc = subprocess.run("%s -c 'import sys; from gcrsim.convert import main_convert; sys.exit(main_convert([\"m.txt\"]))' "
+                          "| head -2" % sys.executable, cwd=str(tmp_path), env=CLI_ENV, shell=True,
+                          capture_output=True, text=True)
+    assert "Traceback" not in proc.stderr and "BrokenPipeError" not in proc.stderr, proc.stderr[-400:]
+

@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .errors import ModelError
 from .model import parse_model
+from .output import silence_stdout
 from .pattern import _WS_RE
 from .pattern import compile_pattern
 
@@ -600,10 +601,19 @@ def main_convert(argv: Optional[Sequence[str]] = None) -> int:
     new, warnings = convert_model(old, toml_text)
     warnings += warnings_cfg
     if args.output:
-        with open(args.output, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(new)
+        try:
+            with open(args.output, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(new)
+        except OSError as exc:  # a directory that does not exist, no permission: a message, not a traceback
+            sys.stderr.write("gcrsim-convert: cannot write %s: %s\n" % (args.output, exc))
+            return 2
     else:
-        sys.stdout.write(new)
+        try:
+            sys.stdout.write(new)
+            sys.stdout.flush()
+        except BrokenPipeError:  # a reader that closed first (gcrsim-convert m.txt | head): status 1, no traceback
+            silence_stdout()
+            return 1
     for w in warnings:
         sys.stderr.write("gcrsim-convert: %s\n" % w)
     return 0
