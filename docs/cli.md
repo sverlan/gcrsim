@@ -265,6 +265,13 @@ It is an ordinary SQLite database, so `sqlite3 FILE` or any SQLite browser also 
 per string (`comp` and `idx` count from 0), and the table `lexeme(code, name)` maps the internal characters of the multi-character
 symbols back to their names.
 
+A file the program cannot use is reported as a mistake, never as a traceback: a `--retain-file` whose directory does not exist or
+that names a directory stops the run with status 2 and a message naming the file, and `gcrsim-retention` answers the same way for a
+missing file, for a file that is not an SQLite database, and for a database that does not hold the retention tables (the message
+lists the tables it does have). `--component` must be one of the components the file holds: a component outside `1..N` is refused
+with the range, instead of printing nothing and exiting 0, and `--find STRING --component C` that misses in `C` says which component
+does hold the string.
+
 ## Checking the engine
 
 `--cross-check` runs an independent reference interpreter next to the engine and compares every step; a difference stops the run with
@@ -554,6 +561,10 @@ whole run.
 | `--max-time T` | the elapsed time of the whole run, measured from the start of the program (reading the model is counted). `T` is a number of seconds, or a number with the suffix `s`, `m` or `h` (`90`, `90s`, `1.5m`, `2h`); anything else is an error. It is checked while the candidates of a step are generated and filtered, and between steps, so a long step does not overrun it much. A replay checks it between the steps, and a replay or a search whose time has passed never reports success: a search is `inconclusive`, a replay stops with status 3 after reporting the steps it had checked. A run that completed all its steps keeps status 0 |
 
 There is one time limit for the whole run, not one per step.
+
+A negative `N` (or `T`) is an error in the arguments: the program answers with status 2 and names the option, instead of
+stopping the run at step 0 with a message about a limit that could not have been meant. Zero is a limit like any other: it says
+that no string may enter at all, so the run stops at step 0.
 
 Candidates are counted, and shown by `--progress`, with or without a limit.
 

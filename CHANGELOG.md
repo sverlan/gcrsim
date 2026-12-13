@@ -5,6 +5,21 @@ All notable changes of each released version are listed here, newest first. The 
 
 ## [Unreleased]
 
+### Fixed
+
+* A retention file that cannot be written (`--retain-file` naming a directory or a missing directory) is a message with status 2,
+  not a Python traceback with status 1.
+* `gcrsim-retention` answers a missing file, a file that is not an SQLite database and a database without the retention tables with
+  status 2 and a message that names the file and the tables it has, instead of a traceback; `--component` outside `1..N` is refused
+  instead of printing nothing, and `--find STRING --component C` says which component holds the string.
+* A negative `--max-step-candidates`, `--max-history`, `--max-step-accepted`, `--max-marks` or `--max-retained` is an error in the
+  arguments (status 2, naming the option), as the search and the language listing already answered it, instead of stopping the run
+  at step 0 with "limit max-history=-5 reached".
+* A `--fail-on-mark`, `--stop-on-mark-label` or `--trace-mark-label` label that no marks table declares is refused (status 2, the
+  labels are listed), instead of silently matching nothing while the run looked green.
+* `gcrsim-convert -o` to a path it cannot write answers with status 2 and a message, and a closed pipe on its standard output leaves
+  no traceback.
+
 ## [0.3.1]
 
 ### Added
