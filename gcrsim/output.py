@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import sys
 import time
 from typing import Any, Callable, Iterable, List, Optional, Sequence
@@ -88,6 +89,18 @@ class Output:
 
     def writable(self) -> bool:
         return True
+
+
+def silence_stdout() -> None:
+    """After a closed pipe, point stdout at the null device (no exit-time error).
+
+    The interpreter flushes ``sys.stdout`` when the program ends, and a flush into a closed pipe raises again:
+    redirecting the file descriptor is what keeps ``gcrsim model | head`` quiet on every exit path."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.__stdout__.fileno())
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def format_conf(

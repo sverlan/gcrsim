@@ -15,7 +15,7 @@ from . import listing, stepper
 from .errors import GcrsimError, LimitReached, TraceError
 from .pattern import make_matcher
 from .model import parse_model_file
-from .output import Output, format_conf
+from .output import Output, format_conf, silence_stdout
 from .retention import SqliteRetention, refuse_protected
 from .verify import Verifier
 from .settings import Settings, apply_settings, read_config_data, resolve_config
@@ -554,7 +554,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.stderr.write("gcrsim: %s\n" % out.text(str(exc)))
         return exc.exit_code
     except BrokenPipeError:
-        _silence_stdout()
+        silence_stdout()
         return 1
     except KeyboardInterrupt:
         try:
@@ -567,7 +567,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             out.flush()
         except BrokenPipeError:
-            _silence_stdout()
+            silence_stdout()
         finally:
             sys.stdout = real_stdout
 
@@ -599,15 +599,7 @@ def _print_skill(argv: Sequence[str]) -> int:
         out.write(skill_text())
         out.flush()
     except BrokenPipeError:
-        _silence_stdout()
+        silence_stdout()
         return 1
     return 0
 
-
-def _silence_stdout() -> None:
-    """After a closed pipe, point stdout at the null device (no exit-time error)."""
-    try:
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.__stdout__.fileno())
-    except (OSError, ValueError, AttributeError):
-        pass

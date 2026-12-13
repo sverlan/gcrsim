@@ -5,6 +5,14 @@ All notable changes of each released version are listed here, newest first. The 
 
 ## [Unreleased]
 
+### Fixed
+
+* A retention file that cannot be written (`--retain-file` naming a directory or a missing directory) is a message with status 2,
+  not a Python traceback with status 1.
+* `gcrsim-retention` answers a missing file, a file that is not an SQLite database and a database without the retention tables with
+  status 2 and a message that names the file and the tables it has, instead of a traceback; `--component` outside `1..N` is refused
+  instead of printing nothing, and `--find STRING --component C` says which component holds the string.
+
 ## [0.3.1]
 
 ### Added

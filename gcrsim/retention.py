@@ -15,13 +15,62 @@ from __future__ import annotations
 import os
 import sqlite3
 from typing import Iterator, List, Optional
+from urllib.parse import quote
+
+from .errors import GcrsimError
+from .output import silence_stdout
+
+# the tables that ``--retain-file`` creates; a database without them is not a retention file
+RETENTION_TABLES = ("strings", "lexeme", "meta")
+
+
+def _connect(path: str, *, read_only: bool) -> "sqlite3.Connection":
+    """Open a retention file; a missing file, a directory or a database without the retention tables is a ``GcrsimError``
+    naming the file (never a bare ``sqlite3`` exception, which would end the program with a traceback). ``read_only``
+    opens it ``mode=ro`` (the readers); otherwise ``mode=rw``, so an existing file is written and a missing one is not
+    created empty."""
+    if os.path.isdir(path):
+        raise GcrsimError("%s is a directory, not a retention file: give the file that --retain-file wrote" % path)
+    if not os.path.exists(path):
+        raise GcrsimError("retention file not found: %s (it is the file that gcrsim --retain-file writes)" % path)
+    try:
+        # quote the path: a name with '?' or '#' would otherwise end the URI and land on another file or mode
+        db = sqlite3.connect("file:%s?mode=%s" % (quote(os.path.abspath(path)), "ro" if read_only else "rw"), uri=True)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    except sqlite3.Error as exc:
+        raise GcrsimError("cannot read the retention file %s: %s" % (path, exc)) from None
+    missing = [name for name in RETENTION_TABLES if name not in tables]
+    if missing:
+        db.close()
+        raise GcrsimError(
+            "%s is not a retention file: %s missing (its tables are: %s); a retention file is the database that "
+            "gcrsim --retain-file writes"
+            % (path, "the table %s is" % missing[0] if len(missing) == 1 else "the tables %s are" % ", ".join(missing),
+               ", ".join(sorted(tables)) or "none"))
+    return db
+
+
+def _read_only(path: str) -> "sqlite3.Connection":
+    """Open a retention file for reading (see ``_connect``)."""
+    return _connect(path, read_only=True)
+
+
+def _ncomp(db: "sqlite3.Connection", path: str) -> int:
+    """The number of components stored in the file (0 when the file holds no step yet)."""
+    row = db.execute("SELECT value FROM meta WHERE key = 'ncomp'").fetchone()
+    return row[0] if row else 0
+
+
+def _check_component(component: Optional[int], ncomp: int, path: str) -> None:
+    """Refuse a ``--component`` outside the components the file holds: it would print nothing and exit 0."""
+    if component is not None and not (1 <= component <= ncomp):
+        raise GcrsimError("--component %d is not in the file: %s has %d component%s (1..%d)"
+                          % (component, path, ncomp, "" if ncomp == 1 else "s", ncomp))
 
 
 def refuse_protected(destination: str, protected: "List[Optional[str]]") -> None:
     """A retention file is emptied (deleted) when it is opened: refuse a destination that is the model or a configuration or filter
     file in use (``GcrsimError``, status 2)."""
-    from .errors import GcrsimError
-
     dest = os.path.realpath(destination)
     for other in protected:
         if not other or not os.path.exists(other):
@@ -41,15 +90,21 @@ class SqliteRetention:
 
     def __init__(self, path: str):
         self.path = path
-        if os.path.exists(path):
-            os.remove(path)
-        self._db = sqlite3.connect(path)
-        self._db.execute(
-            "CREATE TABLE strings (step INTEGER NOT NULL, comp INTEGER NOT NULL, idx INTEGER NOT NULL, s TEXT NOT NULL, "
-            "PRIMARY KEY (step, comp, idx)) WITHOUT ROWID"
-        )
-        self._db.execute("CREATE TABLE lexeme (code TEXT PRIMARY KEY, name TEXT)")
-        self._db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER)")
+        if os.path.isdir(path):
+            raise GcrsimError("--retain-file %s is a directory: give a file name" % path)
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+            self._db = sqlite3.connect(path)
+            self._db.execute(
+                "CREATE TABLE strings (step INTEGER NOT NULL, comp INTEGER NOT NULL, idx INTEGER NOT NULL, s TEXT NOT NULL, "
+                "PRIMARY KEY (step, comp, idx)) WITHOUT ROWID"
+            )
+            self._db.execute("CREATE TABLE lexeme (code TEXT PRIMARY KEY, name TEXT)")
+            self._db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER)")
+        except (OSError, sqlite3.Error) as exc:
+            raise GcrsimError("cannot write the retention file %s: %s (choose a file in a directory that exists and is "
+                              "writable)" % (path, exc)) from None
         self._steps: set = set()
         self._ncomp: Optional[int] = None
         self._indexed = False
@@ -57,14 +112,11 @@ class SqliteRetention:
     @classmethod
     def open(cls, path: str) -> "SqliteRetention":
         """An existing retention file (it is not emptied)."""
-        if not os.path.exists(path):
-            raise FileNotFoundError(path)
         self = cls.__new__(cls)
         self.path = path
-        self._db = sqlite3.connect(path)
+        self._db = _connect(path, read_only=False)
         self._steps = {r[0] for r in self._db.execute("SELECT DISTINCT step FROM strings")}
-        row = self._db.execute("SELECT value FROM meta WHERE key = 'ncomp'").fetchone()
-        self._ncomp = row[0] if row else 0
+        self._ncomp = _ncomp(self._db, path)
         self._indexed = False
         return self
 
@@ -115,13 +167,18 @@ class SqliteRetention:
     def close(self) -> None:
         self._db.close()
 
+    @property
+    def ncomp(self) -> int:
+        """The number of components stored in the file (0 when the file holds no step yet)."""
+        return self._ncomp or 0
+
 
 def dump(path: str, step: Optional[int] = None, component: Optional[int] = None, write=print) -> int:
     """Print the retained contents of a file written with ``--retain-file`` (real symbol names); returns an exit status."""
-    db = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+    db = _read_only(path)
     names = dict(db.execute("SELECT code, name FROM lexeme").fetchall())
-    ncomp = db.execute("SELECT value FROM meta WHERE key = 'ncomp'").fetchone()
-    ncomp = ncomp[0] if ncomp else 0
+    ncomp = _ncomp(db, path)
+    _check_component(component, ncomp, path)
 
     def show(text: str) -> str:
         return "".join(names.get(ch, ch) for ch in text)
@@ -165,12 +222,20 @@ def _encode_by_table(db: sqlite3.Connection, text: str) -> str:
 
 def find(path: str, string: str, component: Optional[int] = None, write=print) -> int:
     """Print every step and component of the file that holds ``string`` (real symbol names); returns an exit status."""
-    db = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+    db = _read_only(path)
+    ncomp = _ncomp(db, path)
+    _check_component(component, ncomp, path)
     encoded = _encode_by_table(db, string)
     rows = db.execute("SELECT step, comp FROM strings WHERE s = ? ORDER BY step, comp", (encoded,)).fetchall()
     rows = [(k, c) for k, c in rows if component is None or c + 1 == component]
     if not rows:
-        write("%r is not in the file" % string)
+        if component is None:
+            write("%r is not in the file" % string)
+        else:
+            elsewhere = [c + 1 for (c,) in
+                         db.execute("SELECT DISTINCT comp FROM strings WHERE s = ? ORDER BY comp", (encoded,))]
+            hint = "" if not elsewhere else " (it is in component %s)" % ", ".join(str(c) for c in elsewhere)
+            write("%r is not in component %d of the file%s" % (string, component, hint))
         return 2
     for k, c in rows:
         write("step %d, component %d" % (k, c + 1))
@@ -187,6 +252,7 @@ def trace(path: str, model_path: str, string: str, component: int, write=print) 
 
     model = parse_model_file(model_path)
     store = SqliteRetention.open(path)
+    _check_component(component, store.ncomp, path)
     sim = Simulator(model, settings_for_model(model), write=lambda t: None, retain=True, retain_store=store)
     sim.step_no = max(store) if len(store) else 0
     try:
@@ -202,6 +268,7 @@ def trace(path: str, model_path: str, string: str, component: int, write=print) 
 
 def main(argv: Optional[List[str]] = None) -> int:
     import argparse
+    import sys
 
     p = argparse.ArgumentParser(prog="gcrsim-retention", description="Show a retention file written with --retain-file.")
     p.add_argument("file", nargs="?", metavar="FILE", help="the retention file (without it this help is shown)")
@@ -214,10 +281,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.file is None:
         p.print_help()
         return 2
-    if args.find is not None:
-        return find(args.file, args.find, args.component)
-    if args.trace is not None:
-        if not args.model:
-            p.error("--trace needs --model")
-        return trace(args.file, args.model, args.trace, args.component or 1)
-    return dump(args.file, args.step, args.component)
+    # a problem with the file or with an argument is reported with the documented status, never as a traceback
+    try:
+        if args.find is not None:
+            return find(args.file, args.find, args.component)
+        if args.trace is not None:
+            if not args.model:
+                p.error("--trace needs --model")
+            return trace(args.file, args.model, args.trace, args.component or 1)
+        return dump(args.file, args.step, args.component)
+    except GcrsimError as exc:
+        sys.stderr.write("gcrsim-retention: %s\n" % exc)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        sys.stderr.write("gcrsim-retention: interrupted\n")
+        return 130
+    except BrokenPipeError:  # a reader that closed first (gcrsim-retention r.db | head): status 1, no traceback
+        silence_stdout()
+        return 1

@@ -265,6 +265,13 @@ It is an ordinary SQLite database, so `sqlite3 FILE` or any SQLite browser also 
 per string (`comp` and `idx` count from 0), and the table `lexeme(code, name)` maps the internal characters of the multi-character
 symbols back to their names.
 
+A file the program cannot use is reported as a mistake, never as a traceback: a `--retain-file` whose directory does not exist or
+that names a directory stops the run with status 2 and a message naming the file, and `gcrsim-retention` answers the same way for a
+missing file, for a file that is not an SQLite database, and for a database that does not hold the retention tables (the message
+lists the tables it does have). `--component` must be one of the components the file holds: a component outside `1..N` is refused
+with the range, instead of printing nothing and exiting 0, and `--find STRING --component C` that misses in `C` says which component
+does hold the string.
+
 ## Checking the engine
 
 `--cross-check` runs an independent reference interpreter next to the engine and compares every step; a difference stops the run with
