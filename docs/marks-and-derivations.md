@@ -95,6 +95,10 @@ Useful options:
 | `--no-mark-summary` | do not print the list of marks at the end |
 | `--max-marks N` | stop (status 3) after N marks |
 
+A label that neither the model nor a configuration file declares is refused with status 2, and the message lists the labels the
+model does have: a typo would make `--fail-on-mark` never fire and the run look green, or `--stop-on-mark-label` never stop. With
+`--python-filter` the labels are not checked, because `ctx.mark` can mark any label at run time.
+
 ## Derivation sequences
 
 A derivation sequence is the list of rule applications that leads from an axiom to a string. gcrsim can print it for one string you

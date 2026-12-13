@@ -562,6 +562,10 @@ whole run.
 
 There is one time limit for the whole run, not one per step.
 
+A negative `N` (or `T`) is an error in the arguments: the program answers with status 2 and names the option, instead of
+stopping the run at step 0 with a message about a limit that could not have been meant. Zero is a limit like any other: it says
+that no string may enter at all, so the run stops at step 0.
+
 Candidates are counted, and shown by `--progress`, with or without a limit.
 
 ## Memory and speed

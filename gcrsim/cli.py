@@ -304,6 +304,60 @@ def make_show(model: Any, settings: Settings) -> Callable[[str], str]:
     return model.lexicon.shower(settings.print_sep)
 
 
+# the limits of a run: the option, and the attribute of the parsed arguments
+RUN_LIMITS = (("max-step-candidates", "max_step_candidates"), ("max-history", "max_history"),
+              ("max-step-accepted", "max_step_accepted"), ("max-retained", "max_retained"), ("max-marks", "max_marks"))
+
+
+def check_run_limits(args: Any) -> None:
+    """Refuse a negative ``--max-*`` of a run with a message naming the option (status 2).
+
+    A negative limit is nonsense and the run would stop at step 0 with "limit max-history=-5 reached", which reads as a
+    resource limit that fired, not as a mistake in the command line: the search and the language listing already refuse
+    the same value (``check_options`` and ``listing_result``). Zero is kept: it says that no string may enter at all."""
+    for option, attribute in RUN_LIMITS:
+        value = getattr(args, attribute, None)
+        if isinstance(value, int) and not isinstance(value, bool) and value < 0:
+            raise GcrsimError("--%s must be a nonnegative integer, not %d" % (option, value))
+
+
+def declared_mark_labels(settings: Settings) -> List[str]:
+    """The mark labels that the model and the configuration files declare: the keys of every marks table."""
+    labels = set()
+    for table in (settings.marks or {}).values():
+        if isinstance(table, dict):
+            labels.update(str(name) for name in table)
+    return sorted(labels)
+
+
+def check_mark_labels(args: Any, settings: Settings) -> None:
+    """Refuse a mark label that this run can never produce (status 2).
+
+    ``--fail-on-mark``, ``--stop-on-mark-label`` and ``--trace-mark-label`` look for a label; a label that no marks table
+    of the model or of a configuration file declares matches nothing, so the option silently does nothing: a run that is
+    green because the check never fired, or an option that quietly never stops. A ``--python-filter`` can mark any label
+    at run time (``ctx.mark``), so the labels are only checked without one; ``*`` is the wildcard of ``--fail-on-mark``."""
+    wanted: List[Tuple[str, str]] = (
+        [("--fail-on-mark", label) for label in args.fail_on_mark]
+        + [("--stop-on-mark-label", label) for label in args.stop_on_mark_label]
+        + [("--trace-mark-label", label) for label in args.trace_mark_label]
+    )
+    if not wanted or args.python_filter:
+        return  # a Python filter marks labels of its own
+    known = set(declared_mark_labels(settings))
+    reported: List[str] = []
+    for option, label in wanted:
+        if label in reported or label in known or (option == "--fail-on-mark" and label == "*"):
+            continue
+        reported.append(label)
+        if not known:
+            raise GcrsimError(
+                "%s %r: this model declares no marks (no [model.components.N.marks] section and no marks in the "
+                "configuration), so no mark can ever have a label" % (option, label))
+        raise GcrsimError("%s %r is not a mark label of this model; the labels are: %s"
+                          % (option, label, ", ".join(known)))
+
+
 def run_cli(args: "argparse.Namespace", out: Output, stdin: Any) -> int:
     interactive = args.interactive
     input_file = args.input_file
@@ -361,6 +415,8 @@ def run_cli(args: "argparse.Namespace", out: Output, stdin: Any) -> int:
         raise GcrsimError("--component must be between 1 and %d" % model.ncomp)
     if args.stop_on_found and args.trace is None:
         raise GcrsimError("--stop-on-found needs --trace STRING")
+    check_run_limits(args)
+    check_mark_labels(args, settings)
     retain = args.trace is not None or bool(args.trace_marks) or bool(args.trace_mark_label)
     trace_labels = set(args.trace_mark_label)  # empty: derivations for every mark
     stop_labels = set(args.stop_on_mark_label)
